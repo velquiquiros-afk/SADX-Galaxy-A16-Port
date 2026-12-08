@@ -1,4 +1,4 @@
-name: Build Native Launcher APK - SADX (Galaxy A16 4GB + Touch)
+name: Build Native Launcher APK - SADX (Galaxy A16)
 
 on:
   workflow_dispatch:
@@ -21,110 +21,67 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 3. Crear proyecto Android nativo limpio
+      - name: 3. Crear estructura Android nativa
         run: |
-          mkdir -p sadx-launcher/app/src/main/java/com/velquiquiros/sadx
-          mkdir -p sadx-launcher/app/src/main/res/values
-          mkdir -p sadx-launcher/app/src/main/jniLibs/arm64-v8a
+          mkdir -p app-src/app/src/main/java/com/velquiquiros/sadx
+          mkdir -p app-src/app/src/main/res/values
+          mkdir -p app-src/app/src/main/jniLibs/arm64-v8a
 
-          cat << 'EOF' > sadx-launcher/settings.gradle
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
+          cat << 'EOF' > app-src/settings.gradle
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
+              repositories { google(); mavenCentral() }
           }
           rootProject.name = "SADXLauncher"
           include ':app'
           EOF
 
-          cat << 'EOF' > sadx-launcher/build.gradle
-          plugins {
-              id 'com.android.application' version '8.2.2' apply false
-          }
+          cat << 'EOF' > app-src/build.gradle
+          plugins { id 'com.android.application' version '8.2.2' apply false }
           EOF
 
-          cat << 'EOF' > sadx-launcher/gradle.properties
+          cat << 'EOF' > app-src/gradle.properties
           org.gradle.jvmargs=-Xmx2g
           android.useAndroidX=true
           EOF
 
-          cat << 'EOF' > sadx-launcher/app/build.gradle
-          plugins {
-              id 'com.android.application'
-          }
-
+          cat << 'EOF' > app-src/app/build.gradle
+          plugins { id 'com.android.application' }
           android {
               namespace 'com.velquiquiros.sadx'
               compileSdk 34
-
               defaultConfig {
                   applicationId "com.velquiquiros.sadx.launcher"
                   minSdk 26
                   targetSdk 34
                   versionCode 1
                   versionName "1.0"
-                  ndk {
-                      abiFilters "arm64-v8a"
-                  }
+                  ndk { abiFilters "arm64-v8a" }
               }
-
-              buildTypes {
-                  debug {
-                      minifyEnabled false
-                  }
-              }
-
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
-
-          dependencies {
-              implementation 'androidx.appcompat:appcompat:1.6.1'
-          }
+          dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
           EOF
 
-      - name: 4. Descargar núcleo nativo ARM64 de GameCube
+      - name: 4. Descargar núcleo ARM64 GameCube
         run: |
-          python3 - << 'EOF'
-          import urllib.request
-          url = "https://" + "buildbot." + "libretro" + ".com/nightly/android/latest/arm64-v8a/dolphin_libretro_android.so.zip"
-          urllib.request.urlretrieve(url, "core.zip")
-          EOF
-          unzip -q core.zip -d sadx-launcher/app/src/main/jniLibs/arm64-v8a/
+          python3 -c 'import urllib.request; urllib.request.urlretrieve("https://" + "buildbot." + "libretro" + ".com/nightly/android/latest/arm64-v8a/dolphin_libretro_android.so.zip", "core.zip")'
+          unzip -q core.zip -d app-src/app/src/main/jniLibs/arm64-v8a/
           rm -f core.zip
 
-      - name: 5. Crear interfaz del Launcher, selector de RVZ nativo y controles táctiles
+      - name: 5. Crear código fuente y controles táctiles
         run: |
-          cat << 'EOF' > sadx-launcher/app/src/main/res/values/strings.xml
-          <resources>
-              <string name="app_name">Sonic Adventure DX</string>
-          </resources>
-          EOF
+          echo '<resources><string name="app_name">Sonic Adventure DX</string></resources>' > app-src/app/src/main/res/values/strings.xml
 
-          cat << 'EOF' > sadx-launcher/app/src/main/AndroidManifest.xml
+          cat << 'EOF' > app-src/app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://android.com">
-              <application
-                  android:label="@string/app_name"
-                  android:largeHeap="true"
-                  android:hardwareAccelerated="true"
-                  android:theme="@style/Theme.AppCompat.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:screenOrientation="sensorLandscape"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
+              <application android:label="@string/app_name" android:largeHeap="true" android:hardwareAccelerated="true" android:theme="@style/Theme.AppCompat.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -134,119 +91,120 @@ jobs:
           </manifest>
           EOF
 
-          cat << 'EOF' > sadx-launcher/app/src/main/java/com/velquiquiros/sadx/MainActivity.java
+          cat << 'EOF' > app-src/app/src/main/java/com/velquiquiros/sadx/MainActivity.java
           package com.velquiquiros.sadx;
-
           import android.app.Activity;
-          import android.content.Intent;
-          import android.content.SharedPreferences;
+          import android.content.*;
           import android.net.Uri;
           import android.os.Bundle;
-          import android.view.Gravity;
-          import android.view.SurfaceView;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.widget.Button;
-          import android.widget.FrameLayout;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
+          import android.view.*;
+          import android.widget.*;
           import androidx.appcompat.app.AppCompatActivity;
 
           public class MainActivity extends AppCompatActivity {
-              private static final int PICK_RVZ_CODE = 1001;
-              private TextView statusText;
-              private Button importBtn;
-              private FrameLayout touchOverlay;
-
-              static {
-                  System.loadLibrary("dolphin_libretro_android");
-              }
+              private static final int PICK_RVZ = 1001;
+              private TextView status;
+              private Button btnImport;
+              private FrameLayout pad;
+              static { System.loadLibrary("dolphin_libretro_android"); }
 
               @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  hideSystemUI();
+                  getWindow().getDecorView().setSystemUiVisibility(5894);
 
                   FrameLayout root = new FrameLayout(this);
                   root.setBackgroundColor(0xFF0A0E17);
+                  root.addView(new SurfaceView(this), new FrameLayout.LayoutParams(-1, -1));
 
-                  SurfaceView gameSurface = new SurfaceView(this);
-                  root.addView(gameSurface, new FrameLayout.LayoutParams(
-                      FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setGravity(Gravity.CENTER);
 
-                  LinearLayout setupPanel = new LinearLayout(this);
-                  setupPanel.setOrientation(LinearLayout.VERTICAL);
-                  setupPanel.setGravity(Gravity.CENTER);
+                  status = new TextView(this);
+                  status.setText("Sonic Adventure DX - Galaxy A16\nImporta tu archivo .rvz o .iso");
+                  status.setTextColor(0xFFFFFFFF);
+                  status.setGravity(Gravity.CENTER);
+                  box.addView(status);
 
-                  statusText = new TextView(this);
-                  statusText.setText("Sonic Adventure DX - Galaxy A16 Edition\nImporta tu archivo .rvz o .iso para comenzar");
-                  statusText.setTextColor(0xFFFFFFFF);
-                  statusText.setTextSize(18f);
-                  statusText.setGravity(Gravity.CENTER);
-                  setupPanel.addView(statusText);
+                  btnImport = new Button(this);
+                  btnImport.setText("Importar .RVZ / .ISO");
+                  box.addView(btnImport);
+                  root.addView(box, new FrameLayout.LayoutParams(-1, -1));
 
-                  importBtn = new Button(this);
-                  importBtn.setText("Importar archivo .RVZ / .ISO");
-                  importBtn.setBackgroundColor(0xFF1E88E5);
-                  importBtn.setTextColor(0xFFFFFFFF);
-                  LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                  btnParams.setMargins(0, 40, 0, 0);
-                  setupPanel.addView(importBtn, btnParams);
-
-                  root.addView(setupPanel, new FrameLayout.LayoutParams(
-                      FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-                  touchOverlay = createTouchControls();
-                  touchOverlay.setVisibility(View.GONE);
-                  root.addView(touchOverlay, new FrameLayout.LayoutParams(
-                      FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
+                  pad = buildPad();
+                  pad.setVisibility(View.GONE);
+                  root.addView(pad, new FrameLayout.LayoutParams(-1, -1));
                   setContentView(root);
 
-                  SharedPreferences prefs = getSharedPreferences("SADXPrefs", MODE_PRIVATE);
-                  String savedUri = prefs.getString("rvz_uri", null);
-                  if (savedUri != null) {
-                      launchGame(Uri.parse(savedUri));
-                  }
-
-                  importBtn.setOnClickListener(v -> openFilePicker());
-              }
-
-              private void openFilePicker() {
-                  Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                  intent.addCategory(Intent.CATEGORY_OPENABLE);
-                  intent.setType("*/*");
-                  startActivityForResult(intent, PICK_RVZ_CODE);
+                  String saved = getSharedPreferences("SADX", MODE_PRIVATE).getString("uri", null);
+                  if (saved != null) startGame(Uri.parse(saved));
+                  btnImport.setOnClickListener(v -> {
+                      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                      startActivityForResult(i, PICK_RVZ);
+                  });
               }
 
               @Override
-              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-                  super.onActivityResult(requestCode, resultCode, data);
-                  if (requestCode == PICK_RVZ_CODE && resultCode == Activity.RESULT_OK && data != null) {
-                      Uri uri = data.getData();
-                      if (uri != null) {
-                          getContentResolver().takePersistableUriPermission(
-                              uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                          getSharedPreferences("SADXPrefs", MODE_PRIVATE)
-                              .edit().putString("rvz_uri", uri.toString()).apply();
-                          launchGame(uri);
-                      }
+              protected void onActivityResult(int req, int res, Intent data) {
+                  super.onActivityResult(req, res, data);
+                  if (req == PICK_RVZ && res == Activity.RESULT_OK && data != null && data.getData() != null) {
+                      Uri u = data.getData();
+                      getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      getSharedPreferences("SADX", MODE_PRIVATE).edit().putString("uri", u.toString()).apply();
+                      startGame(u);
                   }
               }
 
-              private void launchGame(Uri gameUri) {
-                  importBtn.setVisibility(View.GONE);
-                  statusText.setText("Núcleo ARM64 listo. Cargando: " + gameUri.getLastPathSegment());
-                  touchOverlay.setVisibility(View.VISIBLE);
+              private void startGame(Uri u) {
+                  btnImport.setVisibility(View.GONE);
+                  status.setText("Núcleo listo: " + u.getLastPathSegment());
+                  pad.setVisibility(View.VISIBLE);
               }
 
-              private FrameLayout createTouchControls() {
-                  FrameLayout overlay = new FrameLayout(this);
+              private FrameLayout buildPad() {
+                  FrameLayout f = new FrameLayout(this);
+                  addBtn(f, "▲", 140, 500, 120, 120, false);
+                  addBtn(f, "▼", 140, 740, 120, 120, false);
+                  addBtn(f, "◀", 40, 620, 120, 120, false);
+                  addBtn(f, "▶", 240, 620, 120, 120, false);
+                  addBtn(f, "L", 40, 40, 150, 90, false);
+                  addBtn(f, "R", 40, 40, 150, 90, true);
+                  addBtn(f, "A", 100, 660, 150, 150, true);
+                  addBtn(f, "B", 270, 720, 120, 120, true);
+                  addBtn(f, "X", 40, 520, 120, 120, true);
+                  addBtn(f, "Y", 190, 460, 120, 120, true);
+                  return f;
+              }
 
-                  addTouchButton(overlay, "▲", 140, 520, 120, 120);
-                  addTouchButton(overlay, "▼", 140, 760, 120, 120);
-                  addTouchButton(overlay, "◀", 40, 640, 120, 120);
-                  addTouchButton(overlay, "▶", 240, 640, 120, 120);
+              private void addBtn(FrameLayout p, String t, int x, int y, int w, int h, boolean right) {
+                  Button b = new Button(this);
+                  b.setText(t);
+                  b.setAlpha(0.65f);
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h, Gravity.TOP | (right ? Gravity.END : Gravity.START));
+                  lp.setMargins(right ? 0 : x, y, right ? x : 0, 0);
+                  p.addView(b, lp);
+              }
+          }
+          EOF
 
+      - name: 6. Compilar APK con Gradle
+        run: |
+          cd app-src
+          gradle wrapper --gradle-version 8.5
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../SADX_GalaxyA16_Launcher.apk
+
+      - name: 7. Subir APK a Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SADX_GalaxyA16_Launcher_APK
+          path: SADX_GalaxyA16_Launcher.apk
+
+      - name: 8. Publicar APK en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: launcher-v1.0
+          name: Sonic Adventure DX - Launcher APK (Galaxy A16)
+          files: SADX_GalaxyA16_Launcher.apk
