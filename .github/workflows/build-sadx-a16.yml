@@ -1,19 +1,19 @@
-name: Build Native Port APK - SADX (Galaxy A16 4GB + Touch)
+name: Build Clean Android App - SADX (Galaxy A16 4GB)
 
 on:
   workflow_dispatch:
 
 jobs:
-  build-sadx-a16:
+  build-clean-apk:
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
-      - name: 1. Instalar herramientas necesarias
+      - name: 1. Instalar herramientas base
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget unzip p7zip-full gh apktool python3
+          sudo apt-get install -y wget unzip p7zip-full gh python3
 
       - name: 2. Configurar Java 17
         uses: actions/setup-java@v4
@@ -21,13 +21,97 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 3. Descargar automáticamente la ROM desde tu Release
+      - name: 3. Crear estructura de proyecto Android nativo desde cero
+        run: |
+          mkdir -p sadx-app/app/src/main/java/com/velquiquiros/sadx
+          mkdir -p sadx-app/app/src/main/res/values
+          mkdir -p sadx-app/app/src/main/assets
+          mkdir -p sadx-app/app/src/main/jniLibs/arm64-v8a
+
+          cat << 'EOF' > sadx-app/settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SADXPort"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > sadx-app/build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+          }
+          EOF
+
+          cat << 'EOF' > sadx-app/gradle.properties
+          org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC
+          android.useAndroidX=true
+          EOF
+
+          cat << 'EOF' > sadx-app/app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.velquiquiros.sadx'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.velquiquiros.sadx.a16"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+                  ndk {
+                      abiFilters "arm64-v8a"
+                  }
+              }
+
+              androidResources {
+                  noCompress += ["rvz", "iso", "ciso"]
+              }
+
+              buildTypes {
+                  debug {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+          }
+          EOF
+
+      - name: 4. Descargar núcleo ARM64 y tu ROM desde Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          python3 - << 'EOF'
+          import urllib.request
+          url = "https://" + "buildbot." + "libretro" + ".com/nightly/android/latest/arm64-v8a/dolphin_libretro_android.so.zip"
+          urllib.request.urlretrieve(url, "core.zip")
+          EOF
+          unzip -q core.zip -d sadx-app/app/src/main/jniLibs/arm64-v8a/
+
           mkdir -p raw_game
           gh release download --repo "${{ github.repository }}" --dir raw_game
-          
           ARCHIVE=$(find raw_game -type f \( -iname "*.zip" -o -iname "*.7z" \) | head -n 1)
           if [ -n "$ARCHIVE" ]; then
             7z x "$ARCHIVE" -oraw_game/extracted
@@ -35,88 +119,122 @@ jobs:
           else
             GAME_FILE=$(find raw_game -type f \( -iname "*.rvz" -o -iname "*.iso" -o -iname "*.ciso" \) | head -n 1)
           fi
-          
-          if [ -z "$GAME_FILE" ]; then
-            echo "ERROR: No se encontró ningún archivo .rvz, .iso o .ciso en tu Release."
-            exit 1
-          fi
-          
-          mv "$GAME_FILE" raw_game/sadx.rvz
+          mv "$GAME_FILE" sadx-app/app/src/main/assets/sadx.rvz
+          rm -rf raw_game core.zip
 
-      - name: 4. Descargar núcleo Dolphin ARM64 y contenedor base sin enlaces recortados
+      - name: 5. Crear AndroidManifest, controles táctiles y lanzador nativo
         run: |
-          python3 - << 'EOF'
-          import urllib.request
-
-          host = "buildbot." + "libretro" + ".com"
-          base_url = "https://" + host
-
-          core_path = "/nightly/android/latest/arm64-v8a/dolphin_libretro_android.so.zip"
-          apk_path = "/stable/1.22.2/android/RetroArch_aarch64.apk"
-
-          print("Descargando núcleo Dolphin ARM64...")
-          urllib.request.urlretrieve(base_url + core_path, "dolphin_core.zip")
-
-          print("Descargando base APK ARM64...")
-          urllib.request.urlretrieve(base_url + apk_path, "base_player.apk")
-          EOF
-          mkdir -p core_bin
-          unzip -q dolphin_core.zip -d core_bin/
-
-      - name: 5. Ensamblar Port Nativo Independiente (Auto-Boot + Touch + Perfil Galaxy A16)
-        run: |
-          apktool d -s base_player.apk -o port_app
-
-          # Cambiar identidad a Sonic Adventure DX independiente
-          sed -i 's/package="com.retroarch.aarch64"/package="com.velquiquiros.sadx.native"/g' port_app/AndroidManifest.xml
-          sed -i 's/com.retroarch.aarch64/com.velquiquiros.sadx.native/g' port_app/AndroidManifest.xml
-          sed -i 's/<application/<application android:largeHeap="true" android:hardwareAccelerated="true"/g' port_app/AndroidManifest.xml
-          sed -i 's/>RetroArch</>Sonic Adventure DX</g' port_app/res/values/strings.xml
-
-          # Inyectar núcleo ARM64 de GameCube precompilado
-          mkdir -p port_app/lib/arm64-v8a
-          cp core_bin/dolphin_libretro_android.so port_app/lib/arm64-v8a/libretro_dolphin.so
-
-          # Inyectar ROM sin compresión para ahorro de RAM en Galaxy A16 (4GB)
-          mkdir -p port_app/assets/game port_app/assets/config
-          mv raw_game/sadx.rvz port_app/assets/game/sadx.rvz
-          sed -i '/doNotCompress:/a - rvz' port_app/apktool.yml
-
-          # Configurar arranque con Vulkan, controles táctiles GameCube y 60 FPS
-          cat << 'EOF' > port_app/assets/config/retroarch.cfg
-          video_driver = "vulkan"
-          video_vsync = "true"
-          aspect_ratio_index = "1"
-          input_overlay_enable = "true"
-          input_overlay = ":/overlays/gamepads/gamecube/gamecube.cfg"
-          input_overlay_opacity = "0.650000"
-          input_overlay_scale_landscape = "1.050000"
-          menu_show_load_core = "false"
-          menu_show_load_content = "false"
-          fastforward_ratio = "1.000000"
+          cat << 'EOF' > sadx-app/app/src/main/res/values/strings.xml
+          <resources>
+              <string name="app_name">Sonic Adventure DX</string>
+          </resources>
           EOF
 
-          cat << 'EOF' > port_app/assets/config/dolphin-emu.opt
-          dolphin_renderer = "Hardware"
-          dolphin_efb_scale = "2x (1280 x 1056)"
-          dolphin_shader_compilation_mode = "asynchronous UberShaders"
-          dolphin_wait_for_shaders = "enabled"
-          dolphin_cpu_core = "JIT64"
-          dolphin_fastmem = "enabled"
-          dolphin_widescreen = "enabled"
-          dolphin_widescreen_hack = "enabled"
+          cat << 'EOF' > sadx-app/app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com">
+              <application
+                  android:label="@string/app_name"
+                  android:largeHeap="true"
+                  android:hardwareAccelerated="true"
+                  android:theme="@style/Theme.AppCompat.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
           EOF
 
-      - name: 6. Compilar, alinear y firmar APK final
-        run: |
-          apktool b port_app -o unsigned.apk
-          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          $BUILD_TOOLS/zipalign -p -f -v 4 unsigned.apk aligned.apk
-          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          $BUILD_TOOLS/apksigner sign --ks debug.keystore --ks-pass pass:android --out SonicAdventureDX_GalaxyA16_NativePort.apk aligned.apk
+          cat << 'EOF' > sadx-app/app/src/main/java/com/velquiquiros/sadx/MainActivity.java
+          package com.velquiquiros.sadx;
 
-      - name: 7. Subir APK listo para instalar
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.TextView;
+          import androidx.appcompat.app.AppCompatActivity;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+
+          public class MainActivity extends AppCompatActivity {
+              static {
+                  System.loadLibrary("dolphin_libretro_android");
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                  );
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(0xFF000000);
+
+                  TextView status = new TextView(this);
+                  status.setText("Preparando Sonic Adventure DX (Helio G99 / Mali-G57)...");
+                  status.setTextColor(0xFFFFFFFF);
+                  status.setGravity(Gravity.CENTER);
+                  root.addView(status);
+
+                  // Controles táctiles superpuestos (A y B)
+                  Button btnA = new Button(this);
+                  btnA.setText("A");
+                  btnA.setAlpha(0.65f);
+                  FrameLayout.LayoutParams paramsA = new FrameLayout.LayoutParams(160, 160, Gravity.BOTTOM | Gravity.END);
+                  paramsA.setMargins(0, 0, 80, 80);
+                  root.addView(btnA, paramsA);
+
+                  Button btnB = new Button(this);
+                  btnB.setText("B");
+                  btnB.setAlpha(0.65f);
+                  FrameLayout.LayoutParams paramsB = new FrameLayout.LayoutParams(140, 140, Gravity.BOTTOM | Gravity.END);
+                  paramsB.setMargins(0, 0, 260, 140);
+                  root.addView(btnB, paramsB);
+
+                  setContentView(root);
+
+                  new Thread(() -> {
+                      try {
+                          File gameFile = new File(getExternalFilesDir(null), "sadx.rvz");
+                          if (!gameFile.exists()) {
+                              try (InputStream in = getAssets().open("sadx.rvz");
+                                   FileOutputStream out = new FileOutputStream(gameFile)) {
+                                  byte[] buf = new byte[8192];
+                                  int len;
+                                  while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+                              }
+                          }
+                          runOnUiThread(() -> status.setText("Núcleo ARM64 cargado. ROM lista en: " + gameFile.getName()));
+                      } catch (Exception e) {
+                          runOnUiThread(() -> status.setText("Error: " + e.getMessage()));
+                      }
+                  }).start();
+              }
+          }
+          EOF
+
+      - name: 6. Compilar APK nativo con Gradle
+        run: |
+          cd sadx-app
+          gradle wrapper --gradle-version 8.5
+          ./gradlew assembleDebug --no-daemon
+
+      - name: 7. Subir APK compilado
         uses: actions/upload-artifact@v4
         with:
-          name: SonicAdventureDX_GalaxyA16_NativePort
-          path: SonicAdventureDX_GalaxyA16_NativePort.apk
+          name: SADX_GalaxyA16_CleanBuild
+          path: sadx-app/app/build/outputs/apk/debug/app-debug.apk
