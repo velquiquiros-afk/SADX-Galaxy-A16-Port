@@ -6,6 +6,8 @@ on:
 jobs:
   build-launcher-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: 1. Instalar herramientas base
@@ -169,12 +171,10 @@ jobs:
                   FrameLayout root = new FrameLayout(this);
                   root.setBackgroundColor(0xFF0A0E17);
 
-                  // Superficie gráfica para renderizado Vulkan / OpenGL ES
                   SurfaceView gameSurface = new SurfaceView(this);
                   root.addView(gameSurface, new FrameLayout.LayoutParams(
                       FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-                  // Panel inicial de importación de RVZ
                   LinearLayout setupPanel = new LinearLayout(this);
                   setupPanel.setOrientation(LinearLayout.VERTICAL);
                   setupPanel.setGravity(Gravity.CENTER);
@@ -198,7 +198,6 @@ jobs:
                   root.addView(setupPanel, new FrameLayout.LayoutParams(
                       FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-                  // Capa de controles táctiles GameCube
                   touchOverlay = createTouchControls();
                   touchOverlay.setVisibility(View.GONE);
                   root.addView(touchOverlay, new FrameLayout.LayoutParams(
@@ -206,7 +205,6 @@ jobs:
 
                   setContentView(root);
 
-                  // Verificar si ya se importó el archivo anteriormente
                   SharedPreferences prefs = getSharedPreferences("SADXPrefs", MODE_PRIVATE);
                   String savedUri = prefs.getString("rvz_uri", null);
                   if (savedUri != null) {
@@ -247,4 +245,8 @@ jobs:
               private FrameLayout createTouchControls() {
                   FrameLayout overlay = new FrameLayout(this);
 
-                  // Cruceta / Stick izquierdo
+                  addTouchButton(overlay, "▲", 140, 520, 120, 120);
+                  addTouchButton(overlay, "▼", 140, 760, 120, 120);
+                  addTouchButton(overlay, "◀", 40, 640, 120, 120);
+                  addTouchButton(overlay, "▶", 240, 640, 120, 120);
+
