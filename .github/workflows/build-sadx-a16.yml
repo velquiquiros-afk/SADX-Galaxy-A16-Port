@@ -29,8 +29,10 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
 
       - name: 4. Clonar código fuente oficial de Dolphin Emulator
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com dolphin-src
+          gh repo clone dolphin-emu/dolphin dolphin-src -- --depth 1 --recurse-submodules --shallow-submodules
 
       - name: 5. Descargar automáticamente la ROM desde tu último Release
         env:
@@ -39,7 +41,6 @@ jobs:
           mkdir -p raw_game dolphin-src/Source/Android/app/src/main/assets
           gh release download --repo "${{ github.repository }}" --dir raw_game
           
-          # Si es .zip o .7z lo extrae; si ya es .rvz o .iso lo toma directo
           ARCHIVE=$(find raw_game -type f \( -iname "*.zip" -o -iname "*.7z" \) | head -n 1)
           if [ -n "$ARCHIVE" ]; then
             7z x "$ARCHIVE" -oraw_game/extracted
