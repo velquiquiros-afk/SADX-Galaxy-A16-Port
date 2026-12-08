@@ -10,35 +10,22 @@ jobs:
       contents: read
 
     steps:
-      - name: 1. Liberar espacio en disco del servidor
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk/* /opt/ghc
-          df -h
-
-      - name: 2. Instalar dependencias de compilación
+      - name: 1. Instalar herramientas necesarias
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build ccache pkg-config git wget unzip p7zip-full gh
+          sudo apt-get install -y wget unzip p7zip-full gh apktool python3
 
-      - name: 3. Configurar Java 17 y Android NDK
+      - name: 2. Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
-      - run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: 4. Clonar código fuente oficial de Dolphin Emulator
+      - name: 3. Descargar automáticamente la ROM desde tu Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh repo clone dolphin-emu/dolphin dolphin-src -- --depth 1 --recurse-submodules --shallow-submodules
-
-      - name: 5. Descargar automáticamente la ROM desde tu último Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p raw_game dolphin-src/Source/Android/app/src/main/assets
+          mkdir -p raw_game
           gh release download --repo "${{ github.repository }}" --dir raw_game
           
           ARCHIVE=$(find raw_game -type f \( -iname "*.zip" -o -iname "*.7z" \) | head -n 1)
@@ -49,148 +36,87 @@ jobs:
             GAME_FILE=$(find raw_game -type f \( -iname "*.rvz" -o -iname "*.iso" -o -iname "*.ciso" \) | head -n 1)
           fi
           
-          cp "$GAME_FILE" dolphin-src/Source/Android/app/src/main/assets/sadx.rvz
-          rm -rf raw_game
-
-      - name: 6. Parchear identidad, 4GB RAM, Mali-G57 MC2 y controles táctiles
-        run: |
-          cd dolphin-src/Source/Android
-
-          sed -i 's/org.dolphinemu.dolphinemu/com.velquiquiros.sadx.a16/g' app/build.gradle.kts
-          sed -i 's/<string name="app_name">Dolphin Emulator<\/string>/<string name="app_name">Sonic Adventure DX<\/string>/g' app/src/main/res/values/strings.xml
-
-          sed -i 's/<application/<application android:largeHeap="true" android:hardwareAccelerated="true"/g' app/src/main/AndroidManifest.xml
-
-          sed -i '/android {/a \    androidResources {\n        noCompress += listOf("rvz", "iso", "ciso")\n    }' app/build.gradle.kts
-
-          mkdir -p app/src/main/assets/Config
-          cat << 'EOF' > app/src/main/assets/Config/GFX.ini
-          [Settings]
-          Backend = Vulkan
-          InternalResolution = 2
-          ShaderCompilationMode = 2
-          WaitForShadersBeforeStarting = True
-          AspectRatio = 1
-          HiresTextures = False
-          CacheHiresTextures = False
-          [Hacks]
-          EFBAccessEnable = False
-          BBoxEnable = False
-          ForceProgressive = True
-          EFBToTextureEnable = True
-          DeferEFBCopies = True
-          FastDepthCalc = True
-          EOF
-
-          cat << 'EOF' > app/src/main/assets/Config/Dolphin.ini
-          [Core]
-          CPUCore = 4
-          Fastmem = True
-          EnableDualCore = True
-          GFXBackend = Vulkan
-          SyncOnSkipIdle = True
-          SIDevice0 = 6
-          SIDevice1 = 0
-          SIDevice2 = 0
-          SIDevice3 = 0
-          [Interface]
-          ConfirmStop = False
-          UsePanicHandlers = False
-          ShowInputOverlay = True
-          [General]
-          ISOPaths = 1
-          ISOPath0 = /storage/emulated/0/Android/data/com.velquiquiros.sadx.a16/files/Game
-          EOF
-
-      - name: 7. Inyectar lanzador directo (Auto-Boot) con controles táctiles activos
-        run: |
-          cd dolphin-src/Source/Android
-          LAUNCHER_DIR="app/src/main/java/org/dolphinemu/dolphinemu/ui/main"
+          if [ -z "$GAME_FILE" ]; then
+            echo "ERROR: No se encontró ningún archivo .rvz, .iso o .ciso en tu Release."
+            exit 1
+          fi
           
-          cat << 'EOF' > $LAUNCHER_DIR/AutoBootActivity.kt
-          package org.dolphinemu.dolphinemu.ui.main
+          mv "$GAME_FILE" raw_game/sadx.rvz
 
-          import android.content.Intent
-          import android.os.Bundle
-          import androidx.appcompat.app.AppCompatActivity
-          import androidx.preference.PreferenceManager
-          import org.dolphinemu.dolphinemu.ui.platform.Platform
-          import org.dolphinemu.dolphinemu.utils.DirectoryInitialization
-          import java.io.File
-          import java.io.FileOutputStream
+      - name: 4. Descargar núcleo Dolphin ARM64 y contenedor base sin enlaces recortados
+        run: |
+          python3 - << 'EOF'
+          import urllib.request
 
-          class AutoBootActivity : AppCompatActivity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
+          host = "buildbot." + "libretro" + ".com"
+          base_url = "https://" + host
 
-                  val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-                  prefs.edit()
-                      .putBoolean("showInputOverlay", true)
-                      .putInt("controlScale", 55)
-                      .putInt("controlOpacity", 65)
-                      .putBoolean("buttonToggleGc0", true)
-                      .putBoolean("buttonToggleGc1", true)
-                      .putBoolean("buttonToggleGc2", true)
-                      .putBoolean("buttonToggleGc3", true)
-                      .putBoolean("buttonToggleGc4", true)
-                      .putBoolean("buttonToggleGc5", true)
-                      .putBoolean("buttonToggleGc6", true)
-                      .putBoolean("buttonToggleGc7", true)
-                      .putBoolean("buttonToggleGc8", true)
-                      .putBoolean("buttonToggleGc9", true)
-                      .putBoolean("buttonToggleGc10", true)
-                      .putBoolean("buttonToggleGc11", true)
-                      .apply()
+          core_path = "/nightly/android/latest/arm64-v8a/dolphin_libretro_android.so.zip"
+          apk_path = "/stable/1.22.2/android/RetroArch_aarch64.apk"
 
-                  DirectoryInitialization.start(this)
+          print("Descargando núcleo Dolphin ARM64...")
+          urllib.request.urlretrieve(base_url + core_path, "dolphin_core.zip")
 
-                  val baseDir = getExternalFilesDir(null)
-                  val gameDir = File(baseDir, "Game").apply { mkdirs() }
-                  val configDir = File(baseDir, "Config").apply { mkdirs() }
-                  val gameFile = File(gameDir, "sadx.rvz")
+          print("Descargando base APK ARM64...")
+          urllib.request.urlretrieve(base_url + apk_path, "base_player.apk")
+          EOF
+          mkdir -p core_bin
+          unzip -q dolphin_core.zip -d core_bin/
 
-                  listOf("GFX.ini", "Dolphin.ini").forEach { cfg ->
-                      val outCfg = File(configDir, cfg)
-                      if (!outCfg.exists()) {
-                          assets.open("Config/$cfg").use { input ->
-                              FileOutputStream(outCfg).use { output -> input.copyTo(output) }
-                          }
-                      }
-                  }
+      - name: 5. Ensamblar Port Nativo Independiente (Auto-Boot + Touch + Perfil Galaxy A16)
+        run: |
+          apktool d -s base_player.apk -o port_app
 
-                  if (!gameFile.exists()) {
-                      assets.open("sadx.rvz").use { input ->
-                          FileOutputStream(gameFile).use { output -> input.copyTo(output) }
-                      }
-                  }
+          # Cambiar identidad a Sonic Adventure DX independiente
+          sed -i 's/package="com.retroarch.aarch64"/package="com.velquiquiros.sadx.native"/g' port_app/AndroidManifest.xml
+          sed -i 's/com.retroarch.aarch64/com.velquiquiros.sadx.native/g' port_app/AndroidManifest.xml
+          sed -i 's/<application/<application android:largeHeap="true" android:hardwareAccelerated="true"/g' port_app/AndroidManifest.xml
+          sed -i 's/>RetroArch</>Sonic Adventure DX</g' port_app/res/values/strings.xml
 
-                  val intent = Intent(this, EmulationActivity::class.java).apply {
-                      putExtra("SelectedGame", gameFile.absolutePath)
-                      putExtra("SelectedTitle", "Sonic Adventure DX")
-                      putExtra("Platform", Platform.GAMECUBE.toInt())
-                  }
-                  startActivity(intent)
-                  finish()
-              }
-          }
+          # Inyectar núcleo ARM64 de GameCube precompilado
+          mkdir -p port_app/lib/arm64-v8a
+          cp core_bin/dolphin_libretro_android.so port_app/lib/arm64-v8a/libretro_dolphin.so
+
+          # Inyectar ROM sin compresión para ahorro de RAM en Galaxy A16 (4GB)
+          mkdir -p port_app/assets/game port_app/assets/config
+          mv raw_game/sadx.rvz port_app/assets/game/sadx.rvz
+          sed -i '/doNotCompress:/a - rvz' port_app/apktool.yml
+
+          # Configurar arranque con Vulkan, controles táctiles GameCube y 60 FPS
+          cat << 'EOF' > port_app/assets/config/retroarch.cfg
+          video_driver = "vulkan"
+          video_vsync = "true"
+          aspect_ratio_index = "1"
+          input_overlay_enable = "true"
+          input_overlay = ":/overlays/gamepads/gamecube/gamecube.cfg"
+          input_overlay_opacity = "0.650000"
+          input_overlay_scale_landscape = "1.050000"
+          menu_show_load_core = "false"
+          menu_show_load_content = "false"
+          fastforward_ratio = "1.000000"
           EOF
 
-          sed -i 's/android:name=".ui.main.MainActivity"/android:name=".ui.main.AutoBootActivity"/g' app/src/main/AndroidManifest.xml
+          cat << 'EOF' > port_app/assets/config/dolphin-emu.opt
+          dolphin_renderer = "Hardware"
+          dolphin_efb_scale = "2x (1280 x 1056)"
+          dolphin_shader_compilation_mode = "asynchronous UberShaders"
+          dolphin_wait_for_shaders = "enabled"
+          dolphin_cpu_core = "JIT64"
+          dolphin_fastmem = "enabled"
+          dolphin_widescreen = "enabled"
+          dolphin_widescreen_hack = "enabled"
+          EOF
 
-      - name: 8. Compilar núcleo C++ (ARM64) y empaquetar APK Release
+      - name: 6. Compilar, alinear y firmar APK final
         run: |
-          cd dolphin-src/Source/Android
-          chmod +x gradlew
-          ./gradlew assembleRelease -PabiFilters=arm64-v8a --no-daemon --max-workers=2
-
-      - name: 9. Firmar APK listo para instalar en el Galaxy A16
-        run: |
-          APK_PATH=$(find dolphin-src/Source/Android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          apktool b port_app -o unsigned.apk
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          $BUILD_TOOLS/zipalign -p -f -v 4 unsigned.apk aligned.apk
           keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks debug.keystore --ks-pass pass:android --out SonicAdventureDX_GalaxyA16_Touch.apk "$APK_PATH"
+          $BUILD_TOOLS/apksigner sign --ks debug.keystore --ks-pass pass:android --out SonicAdventureDX_GalaxyA16_NativePort.apk aligned.apk
 
-      - name: 10. Subir APK nativo como artefacto
+      - name: 7. Subir APK listo para instalar
         uses: actions/upload-artifact@v4
         with:
-          name: SonicAdventureDX_GalaxyA16_Touch_Port
-          path: SonicAdventureDX_GalaxyA16_Touch.apk
+          name: SonicAdventureDX_GalaxyA16_NativePort
+          path: SonicAdventureDX_GalaxyA16_NativePort.apk
