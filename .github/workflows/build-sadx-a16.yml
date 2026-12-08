@@ -1,0 +1,190 @@
+name: Build Native Port APK - SADX (Samsung Galaxy A16 4GB + Touch Controls)
+
+on:
+  workflow_dispatch:
+    inputs:
+      rvz_url:
+        description: 'Pega aquí el enlace directo de tu sadx.rvz desde GitHub Releases'
+        required: true
+        type: string
+
+jobs:
+  build-sadx-a16:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Liberar espacio en disco del servidor
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk/* /opt/ghc
+          df -h
+
+      - name: 2. Instalar herramientas de compilación (CMake, Ninja, NDK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build ccache pkg-config git wget unzip
+
+      - name: 3. Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 4. Descargar Android NDK r26d compatible con Dolphin
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: 5. Clonar código fuente oficial de Dolphin Emulator
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com dolphin-src
+
+      - name: 6. Descargar archivo sadx.rvz e integrarlo en assets
+        run: |
+          mkdir -p dolphin-src/Source/Android/app/src/main/assets
+          wget -O dolphin-src/Source/Android/app/src/main/assets/sadx.rvz "${{ github.event.inputs.rvz_url }}"
+
+      - name: 7. Parchear identidad, 4GB RAM, Mali-G57 MC2 y puerto de controles
+        run: |
+          cd dolphin-src/Source/Android
+
+          # Identidad independiente para Galaxy A16
+          sed -i 's/org.dolphinemu.dolphinemu/com.velquiquiros.sadx.a16/g' app/build.gradle.kts
+          sed -i 's/<string name="app_name">Dolphin Emulator<\/string>/<string name="app_name">Sonic Adventure DX<\/string>/g' app/src/main/res/values/strings.xml
+
+          # Solicitar memoria ampliada a One UI para evitar cierres en 4GB RAM
+          sed -i 's/<application/<application android:largeHeap="true" android:hardwareAccelerated="true"/g' app/src/main/AndroidManifest.xml
+
+          # Evitar descompresión en RAM del archivo .rvz
+          sed -i '/android {/a \    androidResources {\n        noCompress += listOf("rvz")\n    }' app/build.gradle.kts
+
+          # Perfil optimizado para Helio G99 + Mali-G57 MC2 + Controles táctiles Jugador 1
+          mkdir -p app/src/main/assets/Config
+          cat << 'EOF' > app/src/main/assets/Config/GFX.ini
+          [Settings]
+          Backend = Vulkan
+          InternalResolution = 2
+          ShaderCompilationMode = 2
+          WaitForShadersBeforeStarting = True
+          AspectRatio = 1
+          HiresTextures = False
+          CacheHiresTextures = False
+          [Hacks]
+          EFBAccessEnable = False
+          BBoxEnable = False
+          ForceProgressive = True
+          EFBToTextureEnable = True
+          DeferEFBCopies = True
+          FastDepthCalc = True
+          EOF
+
+          cat << 'EOF' > app/src/main/assets/Config/Dolphin.ini
+          [Core]
+          CPUCore = 4
+          Fastmem = True
+          EnableDualCore = True
+          GFXBackend = Vulkan
+          SyncOnSkipIdle = True
+          SIDevice0 = 6
+          SIDevice1 = 0
+          SIDevice2 = 0
+          SIDevice3 = 0
+          [Interface]
+          ConfirmStop = False
+          UsePanicHandlers = False
+          ShowInputOverlay = True
+          [General]
+          ISOPaths = 1
+          ISOPath0 = /storage/emulated/0/Android/data/com.velquiquiros.sadx.a16/files/Game
+          EOF
+
+      - name: 8. Inyectar lanzador directo (Auto-Boot) con controles táctiles activos
+        run: |
+          cd dolphin-src/Source/Android
+          LAUNCHER_DIR="app/src/main/java/org/dolphinemu/dolphinemu/ui/main"
+          
+          cat << 'EOF' > $LAUNCHER_DIR/AutoBootActivity.kt
+          package org.dolphinemu.dolphinemu.ui.main
+
+          import android.content.Intent
+          import android.os.Bundle
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.preference.PreferenceManager
+          import org.dolphinemu.dolphinemu.ui.platform.Platform
+          import org.dolphinemu.dolphinemu.utils.DirectoryInitialization
+          import java.io.File
+          import java.io.FileOutputStream
+
+          class AutoBootActivity : AppCompatActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+                  prefs.edit()
+                      .putBoolean("showInputOverlay", true)
+                      .putInt("controlScale", 55)
+                      .putInt("controlOpacity", 65)
+                      .putBoolean("buttonToggleGc0", true)
+                      .putBoolean("buttonToggleGc1", true)
+                      .putBoolean("buttonToggleGc2", true)
+                      .putBoolean("buttonToggleGc3", true)
+                      .putBoolean("buttonToggleGc4", true)
+                      .putBoolean("buttonToggleGc5", true)
+                      .putBoolean("buttonToggleGc6", true)
+                      .putBoolean("buttonToggleGc7", true)
+                      .putBoolean("buttonToggleGc8", true)
+                      .putBoolean("buttonToggleGc9", true)
+                      .putBoolean("buttonToggleGc10", true)
+                      .putBoolean("buttonToggleGc11", true)
+                      .apply()
+
+                  DirectoryInitialization.start(this)
+
+                  val baseDir = getExternalFilesDir(null)
+                  val gameDir = File(baseDir, "Game").apply { mkdirs() }
+                  val configDir = File(baseDir, "Config").apply { mkdirs() }
+                  val gameFile = File(gameDir, "sadx.rvz")
+
+                  listOf("GFX.ini", "Dolphin.ini").forEach { cfg ->
+                      val outCfg = File(configDir, cfg)
+                      if (!outCfg.exists()) {
+                          assets.open("Config/$cfg").use { input ->
+                              FileOutputStream(outCfg).use { output -> input.copyTo(output) }
+                          }
+                      }
+                  }
+
+                  if (!gameFile.exists()) {
+                      assets.open("sadx.rvz").use { input ->
+                          FileOutputStream(gameFile).use { output -> input.copyTo(output) }
+                      }
+                  }
+
+                  val intent = Intent(this, EmulationActivity::class.java).apply {
+                      putExtra("SelectedGame", gameFile.absolutePath)
+                      putExtra("SelectedTitle", "Sonic Adventure DX")
+                      putExtra("Platform", Platform.GAMECUBE.toInt())
+                  }
+                  startActivity(intent)
+                  finish()
+              }
+          }
+          EOF
+
+          sed -i 's/android:name=".ui.main.MainActivity"/android:name=".ui.main.AutoBootActivity"/g' app/src/main/AndroidManifest.xml
+
+      - name: 9. Compilar núcleo C++ (ARM64) y empaquetar APK Release
+        run: |
+          cd dolphin-src/Source/Android
+          chmod +x gradlew
+          ./gradlew assembleRelease -PabiFilters=arm64-v8a --no-daemon --max-workers=2
+
+      - name: 10. Firmar APK listo para instalar en el Galaxy A16
+        run: |
+          APK_PATH=$(find dolphin-src/Source/Android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks debug.keystore --ks-pass pass:android --out SonicAdventureDX_GalaxyA16_Touch.apk "$APK_PATH"
+
+      - name: 11. Subir APK nativo como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicAdventureDX_GalaxyA16_Touch_Port
+          path: SonicAdventureDX_GalaxyA16_Touch.apk
